@@ -44,7 +44,8 @@ let dead = new Set(sess.get('dead', []));
 let good = new Set(sess.get('good', []));
 let qualityPref = store.get('quality', null);       // 'best' | 'auto'
 let uiScale = store.get('ui', 1);
-let tvPref = store.get('tv', null);                 // 'auto' | 'on' | 'off'
+let tvPref = store.get('tv', null);
+let glassPref = store.get('glass', 'light');      // 'light' | 'blur'                 // 'auto' | 'on' | 'off'
 let volume = store.get('volume', 1), muted = false;
 let guideCat = 'all', guideQuery = '';
 
@@ -74,7 +75,7 @@ async function load() {
   if (!r.ok) throw new Error('channels');
   const { cs, out } = sanitize(await r.json());
   cats = cs; channels = out; byId = new Map(out.map((c, i) => [c.id, i]));
-  if (qualityPref !== 'best' && qualityPref !== 'auto') qualityPref = cfg.defaultQuality === 'auto' ? 'auto' : 'best';
+  if (qualityPref !== 'best' && qualityPref !== 'auto') qualityPref = (cfg.defaultQuality === 'auto' || body.classList.contains('lite')) ? 'auto' : 'best';
 }
 
 /* ---------- ui bits ---------- */
@@ -125,13 +126,14 @@ function applyTv() {
   const auto = isTvUA || (matchMedia('(pointer:none)').matches && screen.width >= 1280);
   const on = pref === 'on' || (pref === 'auto' && auto);
   body.classList.toggle('tv', on);
+  body.classList.toggle('lite', on || (navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 2);
+  body.classList.toggle('blur', glassPref === 'blur');
   document.documentElement.style.setProperty('--ui', uiScale * (on ? 1.15 : 1));
 }
 
 /* ---------- player ---------- */
 const video = $('#video');
 let hls = null, loadT = null, token = 0, tried = { proxy: false, net: 0, media: 0 }, levels = [], stalls = [], levelSel = null, state = 'idle';
-let noiseT = null;
 
 function setState(s) {
   state = s;
@@ -139,15 +141,8 @@ function setState(s) {
   $('#fail').hidden = s !== 'error';
   $('#blocked').hidden = s !== 'blocked';
   body.classList.toggle('playing', s === 'playing' || s === 'buffering');
-  if (s === 'loading') startNoise(); else stopNoise();
   syncPlayBtn();
 }
-function startNoise() {
-  const c = $('#noise'), g = c.getContext('2d'), im = g.createImageData(c.width, c.height);
-  const draw = () => { for (let i = 0; i < im.data.length; i += 4) { const v = Math.random() * 255; im.data[i] = im.data[i + 1] = im.data[i + 2] = v; im.data[i + 3] = 255; } g.putImageData(im, 0, 0); };
-  stopNoise(); draw(); noiseT = setInterval(draw, 90);
-}
-function stopNoise() { clearInterval(noiseT); noiseT = null; }
 function teardown() {
   clearTimeout(loadT);
   if (hls) { try { hls.destroy(); } catch {} hls = null; }
@@ -185,7 +180,7 @@ function start(ch, keepTried) {
   $('#tuning-sub').textContent = 'در حال برقراری ارتباط…';
   let url = ch.streamUrl;
   const needProxy = tried.proxy && cfg.proxyBase;
-  if (location.protocol === 'https:' && url.startsWith('http:') && !needProxy) { if (cfg.proxyBase) { tried.proxy = true; } else return fail('mixed', my); }
+  if (location.protocol === 'https:' && !window.MatixNative && url.startsWith('http:') && !needProxy) { if (cfg.proxyBase) { tried.proxy = true; } else return fail('mixed', my); }
   if (tried.proxy && cfg.proxyBase) url = proxied(ch.streamUrl);
   video.volume = volume; video.muted = muted;
   loadT = setTimeout(() => fail('timeout', my), 25000);
@@ -195,7 +190,7 @@ function start(ch, keepTried) {
     hls = new Hls({
       enableWorker: true, lowLatencyMode: false, capLevelToPlayerSize: false, startLevel: -1,
       abrEwmaDefaultEstimate: 8e6, abrBandWidthFactor: .9, abrBandWidthUpFactor: .8,
-      maxBufferLength: 30, maxMaxBufferLength: 60, backBufferLength: 20,
+      maxBufferLength: body.classList.contains('lite') ? 20 : 30, maxMaxBufferLength: 40, backBufferLength: 10,
       manifestLoadingMaxRetry: 1, manifestLoadingRetryDelay: 600, levelLoadingMaxRetry: 3, fragLoadingMaxRetry: 4
     });
     hls.on(Hls.Events.MANIFEST_PARSED, (_, d) => {
@@ -235,6 +230,7 @@ function applyQuality() {
   if (!hls || !levels.length) return;
   if (levelSel !== null) { const l = levels.find(x => x.h === levelSel); hls.currentLevel = l ? l.i : -1; return; }
   hls.currentLevel = qualityPref === 'best' ? levels[0].i : -1;
+  if (qualityPref === 'auto' && body.classList.contains('lite')) { const c = levels.find(l => l.h && l.h <= 1080); hls.autoLevelCapping = c ? c.i : -1; } else hls.autoLevelCapping = -1;
   if (qualityPref === 'best') { liveQ = levels[0].h ? levels[0].h + 'p' : ''; setBannerSub(channels[cur]); }
 }
 video.addEventListener('playing', () => {
@@ -305,24 +301,33 @@ function filtered() {
   if (q) l = channels.filter(c => (c.title + ' ' + c.originalTitle + ' ' + catTitle(c.category) + ' ' + c.number).toLowerCase().replace(/[ي]/g, 'ی').replace(/[ك]/g, 'ک').includes(q));
   return l;
 }
+let renderTok = 0;
+function rowEl(ch) {
+  const isNow = channels[cur] && channels[cur].id === ch.id;
+  const st = good.has(ch.id) ? 'ok' : dead.has(ch.id) ? 'bad' : '';
+  const main = el('button', { class: 'row-main', 'data-id': ch.id },
+    el('span', { class: 'row-num', text: fa(ch.number) }), logoEl(ch, 'md'),
+    el('span', { class: 'row-text' }, el('b', { text: ch.title }), el('small', { text: catTitle(ch.category) + (ch.originalTitle ? ' · ' + ch.originalTitle : '') })),
+    ch.q[0] ? el('span', { class: 'chip', text: ch.q[0] }) : null, el('i', { class: 'dot ' + st, 'data-dot': ch.id }));
+  main.addEventListener('click', () => { closeGuide(); tuneTo(byId.get(ch.id), { instant: true }); });
+  const star = el('button', { class: 'star' + (favs.has(ch.id) ? ' on' : ''), 'aria-label': 'علاقه‌مندی', 'aria-pressed': String(favs.has(ch.id)) }, icon('i-star'));
+  star.addEventListener('click', () => { toggleFav(ch.id); star.classList.toggle('on', favs.has(ch.id)); star.setAttribute('aria-pressed', String(favs.has(ch.id))); });
+  return el('div', { class: 'row' + (isNow ? ' now' : '') + (dead.has(ch.id) ? ' dead' : ''), role: 'listitem', 'data-row': ch.id }, main, star);
+}
 function renderList() {
   const box = $('#list'); box.textContent = '';
-  const l = filtered();
+  const l = filtered(), tok = ++renderTok;
   if (!l.length) { box.append(el('p', { class: 'empty', text: guideQuery ? 'شبکه‌ای با این نام پیدا نشد.' : guideCat === 'fav' ? 'هنوز شبکه‌ی مورد علاقه‌ای نداری. روی ستاره‌ی هر شبکه بزن.' : 'اینجا چیزی نیست.' })); return; }
-  const frag = document.createDocumentFragment();
-  for (const ch of l) {
-    const isNow = channels[cur] && channels[cur].id === ch.id;
-    const st = good.has(ch.id) ? 'ok' : dead.has(ch.id) ? 'bad' : '';
-    const main = el('button', { class: 'row-main', 'data-id': ch.id },
-      el('span', { class: 'row-num', text: fa(ch.number) }), logoEl(ch, 'md'),
-      el('span', { class: 'row-text' }, el('b', { text: ch.title }), el('small', { text: catTitle(ch.category) + (ch.originalTitle ? ' · ' + ch.originalTitle : '') })),
-      ch.q[0] ? el('span', { class: 'chip', text: ch.q[0] }) : null, el('i', { class: 'dot ' + st, 'data-dot': ch.id }));
-    main.addEventListener('click', () => { closeGuide(); tuneTo(byId.get(ch.id), { instant: true }); });
-    const star = el('button', { class: 'star' + (favs.has(ch.id) ? ' on' : ''), 'aria-label': 'علاقه‌مندی', 'aria-pressed': String(favs.has(ch.id)) }, icon('i-star'));
-    star.addEventListener('click', () => { toggleFav(ch.id); star.classList.toggle('on', favs.has(ch.id)); star.setAttribute('aria-pressed', String(favs.has(ch.id))); });
-    frag.append(el('div', { class: 'row' + (isNow ? ' now' : '') + (dead.has(ch.id) ? ' dead' : ''), role: 'listitem', 'data-row': ch.id }, main, star));
-  }
-  box.append(frag);
+  // build in small chunks so the TV never freezes while opening the guide
+  const nowIdx = channels[cur] ? l.findIndex(c => c.id === channels[cur].id) : -1;
+  let i = 0, size = Math.max(24, nowIdx + 8);
+  (function pump() {
+    if (tok !== renderTok) return;
+    const frag = document.createDocumentFragment();
+    for (const end = Math.min(l.length, i + size); i < end; i++) frag.append(rowEl(l[i]));
+    box.append(frag); size = 40;
+    if (i < l.length) setTimeout(pump, 24);
+  })();
 }
 function refreshDots() {
   document.querySelectorAll('[data-dot]').forEach(d => { const id = d.dataset.dot; d.className = 'dot ' + (good.has(id) ? 'ok' : dead.has(id) ? 'bad' : ''); d.closest('.row').classList.toggle('dead', dead.has(id)); });
@@ -357,11 +362,12 @@ function menuRows() {
         applyQuality(); } },
     { ic: 'i-size', lab: 'اندازه‌ی رابط', val: fa(Math.round(uiScale * 100)) + '٪', act(d) { const o = [.85, 1, 1.15, 1.3, 1.5]; let i = o.indexOf(uiScale); if (i < 0) i = 1; uiScale = o[clamp(i + (d || 1), 0, o.length - 1)]; store.set('ui', uiScale); applyTv(); } },
     { ic: 'i-remote', lab: 'حالت تلویزیون', val: { auto: 'خودکار', on: 'روشن', off: 'خاموش' }[tvPref || cfg.tvMode || 'auto'], act(d) { const o = ['auto', 'on', 'off']; const i = o.indexOf(tvPref || cfg.tvMode || 'auto'); tvPref = o[(i + (d || 1) + 3) % 3]; store.set('tv', tvPref); applyTv(); } },
+    { ic: 'i-sliders', lab: 'جلوه‌ی شیشه', val: glassPref === 'blur' ? 'تار (سنگین‌تر)' : 'سبک', act() { glassPref = glassPref === 'blur' ? 'light' : 'blur'; store.set('glass', glassPref); applyTv(); } },
     { ic: 'i-link', lab: 'پروکسی پخش', val: cfg.proxyBase ? 'روشن (settings.json)' : 'خاموش', act() { toast(cfg.proxyBase ? 'پروکسی در data/settings.json تنظیم شده' : 'برای فعال‌سازی، آدرس پروکسی را در data/settings.json بگذارید'); } },
-    { ic: 'i-expand', lab: 'تمام‌صفحه', val: document.fullscreenElement ? 'روشن' : 'خاموش', act() { toggleFs(); } },
+    { ic: 'i-expand', lab: 'تمام‌صفحه', val: (document.fullscreenElement || window.MatixNative) ? 'روشن' : 'خاموش', act() { toggleFs(); } },
     { ic: 'i-trash', lab: 'پاک کردن اطلاعات این دستگاه', val: 'علاقه‌مندی‌ها و تنظیمات', act() {
         if (!menuRows._c) { menuRows._c = true; toast('برای تأیید دوباره OK بزنید'); setTimeout(() => menuRows._c = false, 4000); return; }
-        menuRows._c = false; store.clear(); favs = new Set(); recents = []; qualityPref = 'best'; uiScale = 1; tvPref = null; levelSel = null; applyTv(); applyQuality(); toast('اطلاعات محلی پاک شد'); } },
+        menuRows._c = false; store.clear(); favs = new Set(); recents = []; qualityPref = 'best'; uiScale = 1; tvPref = null; glassPref = 'light'; levelSel = null; applyTv(); applyQuality(); toast('اطلاعات محلی پاک شد'); } },
     { ic: 'i-info', lab: 'درباره', val: 'ذخیره‌ی محلی فقط روی همین مرورگر', act() { toast('علاقه‌مندی‌ها فقط در همین مرورگر و دستگاه ذخیره می‌شوند؛ همگام‌سازی به حساب کاربری و سرور نیاز دارد.', 5200); } }
   ];
 }
@@ -379,6 +385,7 @@ function closeMenu() { body.classList.remove('menu-open'); $('#menu-wrap').hidde
 
 /* ---------- fullscreen ---------- */
 function toggleFs() {
+  if (window.MatixNative) { toast('برنامه از قبل تمام‌صفحه است'); return; }
   const d = document, r = d.documentElement;
   if (d.fullscreenElement || d.webkitFullscreenElement) (d.exitFullscreen || d.webkitExitFullscreen).call(d);
   else { const f = r.requestFullscreen || r.webkitRequestFullscreen; if (f) { const p = f.call(r); p && p.catch && p.catch(() => toast('این مرورگر اجازه‌ی تمام‌صفحه نداد')); } else if (video.webkitEnterFullscreen) video.webkitEnterFullscreen(); }
@@ -412,7 +419,7 @@ function commitNum() {
 function begin() {
   if (started) return; started = true;
   body.classList.add('started');
-  if (!(document.fullscreenElement)) { const r = document.documentElement; const f = r.requestFullscreen || r.webkitRequestFullscreen; try { const p = f && f.call(r); p && p.catch && p.catch(() => {}); } catch {} }
+  if (!window.MatixNative && !(document.fullscreenElement)) { const r = document.documentElement; const f = r.requestFullscreen || r.webkitRequestFullscreen; try { const p = f && f.call(r); p && p.catch && p.catch(() => {}); } catch {} }
   const last = store.get('last', null);
   let i = last != null && byId.has(last) ? byId.get(last) : channels.findIndex(c => c.category === 'general' && c.status === 'verified');
   tuneTo(i < 0 ? 0 : i, { instant: true });
@@ -423,7 +430,7 @@ function onBack() {
   if (body.classList.contains('guide-open')) { if (document.activeElement === $('#q') && $('#q').value) { $('#q').value = ''; guideQuery = ''; renderList(); return; } return closeGuide(); }
   if (state === 'error') { openGuide(); return; }
   const n = Date.now();
-  if (n - backT < 2200) { try { if (window.tizen) tizen.application.getCurrentApplication().exit(); else if (window.webOS && webOS.platformBack) webOS.platformBack(); else history.go(-2); } catch {} return; }
+  if (n - backT < 2200) { if (window.MatixNative) { MatixNative.exit(); return; } try { if (window.tizen) tizen.application.getCurrentApplication().exit(); else if (window.webOS && webOS.platformBack) webOS.platformBack(); else history.go(-2); } catch {} return; }
   backT = n; toast('برای خروج دوباره Back را بزنید');
 }
 history.pushState({ g: 1 }, ''); window.addEventListener('popstate', () => { history.pushState({ g: 1 }, ''); onBack(); });
@@ -524,15 +531,23 @@ $('#menu-rows').addEventListener('keydown', e => {
 function registerTvKeys() {
   try { if (window.tizen && tizen.tvinputdevice) ['ChannelUp', 'ChannelDown', 'MediaPlay', 'MediaPause', 'MediaPlayPause', 'ColorF0Red', 'ColorF1Green', 'ColorF2Yellow', 'ColorF3Blue'].forEach(k => { try { tizen.tvinputdevice.registerKey(k); } catch {} }); } catch {}
 }
+window.__matixBack = () => onBack();
+window.__matixZap = d => { if (started && !layerRoot()) zap(d); };
+const T0 = performance.now();
+function hideSplash() {
+  const s = $('#splash'); if (!s) return;
+  setTimeout(() => { s.classList.add('out'); setTimeout(() => s.remove(), 700); if (window.MatixNative && channels.length) begin(); else { const b = $('#start-btn'); b && b.focus({ preventScroll: true }); } }, Math.max(0, 2400 - (performance.now() - T0)));
+}
 (async function boot() {
   applyTv(); registerTvKeys(); syncMute();
   try { await load(); } catch (e) {
-    $('#start-hint').textContent = 'بارگذاری فهرست شبکه‌ها ناموفق بود. صفحه را با یک وب‌سرور باز کنید (نه file://).'; $('#start-btn').disabled = true; return;
+    $('#start-hint').textContent = 'بارگذاری فهرست شبکه‌ها ناموفق بود. صفحه را با یک وب‌سرور باز کنید (نه file://).'; $('#start-btn').disabled = true; hideSplash(); return;
   }
   $('#start-hint').textContent = fa(channels.length) + ' شبکه آماده است. برای شروع OK را بزنید';
   const last = store.get('last', null);
   if (last != null && byId.has(last)) { const p = $('#start-last'); p.hidden = false; p.textContent = 'آخرین شبکه: ' + channels[byId.get(last)].title; }
   $('#start-btn').focus({ preventScroll: true });
+  hideSplash();
   window.__matix = { channels, tuneTo, zap, get state() { return state; }, openGuide, openMenu };
 })();
 })();

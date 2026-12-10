@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>MatiX TV</title>
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#0b0d17">
+<meta name="theme-color" content="#0e0e11">
 <meta name="referrer" content="no-referrer">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="assets/icons/icon.svg" type="image/svg+xml">
@@ -20,7 +20,7 @@
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
   <defs>
     <linearGradient id="mx-grad" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="var(--accent-a)"/><stop offset=".55" stop-color="var(--accent-b)"/><stop offset="1" stop-color="var(--accent-c)"/>
+      <stop offset="0" stop-color="#ffc83a"/><stop offset="1" stop-color="#ff7a00"/>
     </linearGradient>
   </defs>
   <symbol id="i-tv" viewBox="0 0 24 24"><rect x="3" y="6.5" width="18" height="12" rx="3.5"/><path d="M8.5 3.5L12 6.500l3.500-3M9 21.500h6"/></symbol>
@@ -59,14 +59,24 @@
   <symbol id="c-other" viewBox="0 0 24 24"><circle cx="5.500" cy="12" r="1.500"/><circle cx="12" cy="12" r="1.500"/><circle cx="18.500" cy="12" r="1.500"/></symbol>
 </svg>
 
-<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="aurora" aria-hidden="true"></div>
+<div class="scrim" aria-hidden="true"></div>
+
+<div id="splash" class="splash" aria-label="MatiX TV">
+  <p class="bismi">به نام پروردگار</p>
+  <div class="splash-core">
+    <svg class="splash-mark" viewBox="0 0 120 120" aria-hidden="true"><circle class="sm-ring" cx="60" cy="60" r="48" fill="none" stroke="url(#mx-grad)" stroke-width="7" stroke-linecap="round" pathLength="100" transform="rotate(-90 60 60)"/><path class="sm-play" d="M50 38v44l36-22z" fill="url(#mx-grad)"/></svg>
+    <h1 class="splash-name">MatiX<b>TV</b></h1>
+    <div class="splash-bar"><i></i></div>
+    <p class="splash-sub">در حال آماده‌سازی…</p>
+  </div>
+</div>
 
 <main id="stage" class="stage" aria-label="پخش‌کننده">
   <video id="video" playsinline webkit-playsinline preload="auto"></video>
 
   <!-- tuning / loading -->
   <div id="tuning" class="tuning" hidden aria-live="polite">
-    <canvas id="noise" width="192" height="108" aria-hidden="true"></canvas>
     <div class="tuning-core glass">
       <div class="ring-wrap"><div class="ring" aria-hidden="true"></div><div id="tuning-logo" class="logo xl"></div></div>
       <p id="tuning-name"></p>
@@ -105,6 +115,7 @@
     <strong id="banner-title"></strong>
     <span id="banner-sub"></span>
   </div>
+  <div class="live"><i></i>زنده</div>
   <div id="banner-q" class="chip" hidden></div>
   <div class="banner-num" id="banner-num" aria-label="شماره شبکه"></div>
   <div class="banner-zap" aria-hidden="true">
@@ -157,7 +168,7 @@
 <section id="start" class="start" aria-label="شروع">
   <div class="start-inner">
     <div class="brand glass static"><svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="12" fill="none" stroke="url(#mx-grad)" stroke-width="3"/><path d="M13.500 11v10l8.500-5z" fill="url(#mx-grad)" stroke="none"/></svg><span class="brand-name">MatiX<b>TV</b></span></div>
-    <button id="start-btn" class="cbtn xxl" aria-label="شروع تماشا"><svg class="ico fill"><use href="#i-play"/></svg></button>
+    <button id="start-btn" class="cbtn xxl go" aria-label="شروع تماشا"><svg class="ico fill"><use href="#i-play"/></svg></button>
     <p class="start-hint" id="start-hint">برای شروع OK را بزنید</p>
     <p class="start-last glass" id="start-last" hidden></p>
     <p class="start-keys"><span>بالا و پایین: شبکه بعدی و قبلی</span><span>چپ و راست: صدا</span><span>OK: فهرست شبکه‌ها</span><span>عدد: رفتن به شماره</span></p>
